@@ -15,39 +15,128 @@ const Assignment = {
     return result.rows[0];
   },
 
-  // Get all assignments with creator info
+  // Get all assignments with creator info (NESTED STRUCTURE)
   findAll: async () => {
     const result = await pool.query(`
-      SELECT a.*, u.name as created_by_name, u.email as created_by_email 
+      SELECT 
+        a.*, 
+        u.id as created_by_id,
+        u.name as created_by_name, 
+        u.email as created_by_email,
+        ARRAY_AGG(
+          JSON_BUILD_OBJECT(
+            '_id', g.id,
+            'id', g.id,
+            'name', g.name
+          )
+        ) as assigned_groups
       FROM assignments a 
       LEFT JOIN users u ON a.created_by = u.id 
+      LEFT JOIN assignment_groups ag ON a.id = ag.assignment_id
+      LEFT JOIN groups g ON ag.group_id = g.id
+      GROUP BY a.id, u.id, u.name, u.email
       ORDER BY a.created_at DESC
     `);
-    return result.rows;
+    
+    // Transform to nested structure that frontend expects
+    return result.rows.map(row => ({
+      _id: row.id,
+      id: row.id,
+      title: row.title,
+      description: row.description,
+      dueDate: row.due_date,
+      oneDriveLink: row.one_drive_link,
+      assignedTo: row.assigned_to,
+      createdBy: {
+        _id: row.created_by_id,
+        id: row.created_by_id,
+        name: row.created_by_name,
+        email: row.created_by_email
+      },
+      assignedGroups: row.assigned_groups?.filter(g => g._id !== null) || [],
+      createdAt: row.created_at,
+      updatedAt: row.updated_at
+    }));
   },
 
-  // Find assignment by ID
+  // Find assignment by ID (NESTED STRUCTURE)
   findById: async (id) => {
     const result = await pool.query(`
-      SELECT a.*, u.name as created_by_name 
+      SELECT 
+        a.*, 
+        u.id as created_by_id,
+        u.name as created_by_name,
+        u.email as created_by_email,
+        ARRAY_AGG(
+          JSON_BUILD_OBJECT(
+            '_id', g.id,
+            'id', g.id,
+            'name', g.name
+          )
+        ) as assigned_groups
       FROM assignments a 
       LEFT JOIN users u ON a.created_by = u.id 
+      LEFT JOIN assignment_groups ag ON a.id = ag.assignment_id
+      LEFT JOIN groups g ON ag.group_id = g.id
       WHERE a.id = $1
+      GROUP BY a.id, u.id, u.name, u.email
     `, [id]);
-    return result.rows[0];
+    
+    if (result.rows.length === 0) return null;
+    
+    const row = result.rows[0];
+    
+    return {
+      _id: row.id,
+      id: row.id,
+      title: row.title,
+      description: row.description,
+      dueDate: row.due_date,
+      oneDriveLink: row.one_drive_link,
+      assignedTo: row.assigned_to,
+      createdBy: {
+        _id: row.created_by_id,
+        id: row.created_by_id,
+        name: row.created_by_name,
+        email: row.created_by_email
+      },
+      assignedGroups: row.assigned_groups?.filter(g => g._id !== null) || [],
+      createdAt: row.created_at,
+      updatedAt: row.updated_at
+    };
   },
 
-  // Get assignments for specific groups
+  // Get assignments for specific groups (NESTED STRUCTURE)
   findByGroup: async (groupId) => {
     const result = await pool.query(`
-      SELECT DISTINCT a.*, u.name as created_by_name 
+      SELECT DISTINCT 
+        a.*, 
+        u.id as created_by_id,
+        u.name as created_by_name,
+        u.email as created_by_email
       FROM assignments a
       LEFT JOIN users u ON a.created_by = u.id
       LEFT JOIN assignment_groups ag ON a.id = ag.assignment_id
       WHERE a.assigned_to = 'all' OR (a.assigned_to = 'specific' AND ag.group_id = $1)
       ORDER BY a.created_at DESC
     `, [groupId]);
-    return result.rows;
+    
+    return result.rows.map(row => ({
+      _id: row.id,
+      id: row.id,
+      title: row.title,
+      description: row.description,
+      dueDate: row.due_date,
+      oneDriveLink: row.one_drive_link,
+      assignedTo: row.assigned_to,
+      createdBy: {
+        _id: row.created_by_id,
+        id: row.created_by_id,
+        name: row.created_by_name,
+        email: row.created_by_email
+      },
+      createdAt: row.created_at
+    }));
   },
 
   // Add groups to assignment
@@ -71,18 +160,7 @@ const Assignment = {
       await client.query('COMMIT');
       
       // Get updated assignment with groups
-      const result = await client.query(`
-        SELECT a.*, 
-               ARRAY_AGG(ag.group_id) as assigned_group_ids,
-               ARRAY_AGG(g.name) as assigned_group_names
-        FROM assignments a
-        LEFT JOIN assignment_groups ag ON a.id = ag.assignment_id
-        LEFT JOIN groups g ON ag.group_id = g.id
-        WHERE a.id = $1
-        GROUP BY a.id
-      `, [assignmentId]);
-      
-      return result.rows[0];
+      return await Assignment.findById(assignmentId);
     } catch (error) {
       await client.query('ROLLBACK');
       throw error;
@@ -93,17 +171,7 @@ const Assignment = {
 
   // Get assignment with groups
   findWithGroups: async (assignmentId) => {
-    const result = await pool.query(`
-      SELECT a.*, 
-             ARRAY_AGG(g.id) as assigned_group_ids,
-             ARRAY_AGG(g.name) as assigned_group_names
-      FROM assignments a
-      LEFT JOIN assignment_groups ag ON a.id = ag.assignment_id
-      LEFT JOIN groups g ON ag.group_id = g.id
-      WHERE a.id = $1
-      GROUP BY a.id
-    `, [assignmentId]);
-    return result.rows[0];
+    return await Assignment.findById(assignmentId);
   }
 };
 

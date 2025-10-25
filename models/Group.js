@@ -28,7 +28,7 @@ const Group = {
       
       await client.query('COMMIT');
       
-      // Get group with members
+      // Get group with members (nested structure)
       return await Group.findById(group.id);
     } catch (error) {
       await client.query('ROLLBACK');
@@ -38,45 +38,64 @@ const Group = {
     }
   },
 
-  // Get all groups with members and creator info
+  // Get all groups with members and creator info (NESTED STRUCTURE)
   findAll: async () => {
     const result = await pool.query(`
       SELECT 
         g.*,
+        u.id as created_by_id,
         u.name as created_by_name,
         u.email as created_by_email,
-        COUNT(gm.user_id) as member_count,
         ARRAY_AGG(
           JSON_BUILD_OBJECT(
+            '_id', gm_user.id,
             'id', gm_user.id,
             'name', gm_user.name,
             'email', gm_user.email,
-            'student_id', gm_user.student_id
+            'studentId', gm_user.student_id
           )
         ) as members
       FROM groups g
       LEFT JOIN users u ON g.created_by = u.id
       LEFT JOIN group_members gm ON g.id = gm.group_id
       LEFT JOIN users gm_user ON gm.user_id = gm_user.id
-      GROUP BY g.id, u.id
+      GROUP BY g.id, u.id, u.name, u.email
       ORDER BY g.created_at DESC
     `);
-    return result.rows;
+    
+    // Transform to nested structure that frontend expects
+    return result.rows.map(row => ({
+      _id: row.id,
+      id: row.id,
+      name: row.name,
+      description: row.description,
+      createdBy: {
+        _id: row.created_by_id,
+        id: row.created_by_id,
+        name: row.created_by_name,
+        email: row.created_by_email
+      },
+      members: row.members || [],
+      createdAt: row.created_at,
+      updatedAt: row.updated_at
+    }));
   },
 
-  // Find group by ID with members
+  // Find group by ID with members (NESTED STRUCTURE)
   findById: async (id) => {
     const result = await pool.query(`
       SELECT 
         g.*,
+        u.id as created_by_id,
         u.name as created_by_name,
         u.email as created_by_email,
         ARRAY_AGG(
           JSON_BUILD_OBJECT(
+            '_id', gm_user.id,
             'id', gm_user.id,
             'name', gm_user.name,
             'email', gm_user.email,
-            'student_id', gm_user.student_id
+            'studentId', gm_user.student_id
           )
         ) as members
       FROM groups g
@@ -84,9 +103,29 @@ const Group = {
       LEFT JOIN group_members gm ON g.id = gm.group_id
       LEFT JOIN users gm_user ON gm.user_id = gm_user.id
       WHERE g.id = $1
-      GROUP BY g.id, u.id
+      GROUP BY g.id, u.id, u.name, u.email
     `, [id]);
-    return result.rows[0];
+    
+    if (result.rows.length === 0) return null;
+    
+    const row = result.rows[0];
+    
+    // Transform to nested structure that frontend expects
+    return {
+      _id: row.id,
+      id: row.id,
+      name: row.name,
+      description: row.description,
+      createdBy: {
+        _id: row.created_by_id,
+        id: row.created_by_id,
+        name: row.created_by_name,
+        email: row.created_by_email
+      },
+      members: row.members || [],
+      createdAt: row.created_at,
+      updatedAt: row.updated_at
+    };
   },
 
   // Find groups by user ID (groups where user is a member)
@@ -94,16 +133,29 @@ const Group = {
     const result = await pool.query(`
       SELECT 
         g.*,
+        u.id as created_by_id,
         u.name as created_by_name,
         COUNT(gm.user_id) as member_count
       FROM groups g
       LEFT JOIN users u ON g.created_by = u.id
       LEFT JOIN group_members gm ON g.id = gm.group_id
       WHERE g.id IN (SELECT group_id FROM group_members WHERE user_id = $1)
-      GROUP BY g.id, u.id
+      GROUP BY g.id, u.id, u.name
       ORDER BY g.created_at DESC
     `, [userId]);
-    return result.rows;
+    
+    return result.rows.map(row => ({
+      _id: row.id,
+      id: row.id,
+      name: row.name,
+      description: row.description,
+      createdBy: {
+        _id: row.created_by_id,
+        name: row.created_by_name
+      },
+      memberCount: parseInt(row.member_count),
+      createdAt: row.created_at
+    }));
   },
 
   // Add member to group
