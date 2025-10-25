@@ -7,8 +7,19 @@ const { connectDB } = require('./config/database');
 
 const app = express();
 
+// ✅ CORS update pannu - Specific URLs allow pannum
+app.use(cors({
+  origin: [
+    'https://incredible-piroshki-d187ed.netlify.app', // Your Netlify URL
+    'http://localhost:3000', // Local development
+    'https://your-app.netlify.app' // Future custom domain
+  ],
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'x-auth-token']
+}));
+
 // Middleware
-app.use(cors());
 app.use(express.json());
 
 // Routes
